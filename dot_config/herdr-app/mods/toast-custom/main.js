@@ -37,6 +37,11 @@ export default class Toast extends View {
   render(cx) {
     const t = theme();
     const p = props() ?? {};
+    // Nothing to show: don't leave an empty overlay (just the dot) on screen.
+    if (!p.title && !p.body) {
+      if (p.overlay) closeOverlay(p.overlay);
+      return div();
+    }
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
     const command = login ? `hc machine login ${login[1]}` : null;
     const space = spaceOf(p.action);
