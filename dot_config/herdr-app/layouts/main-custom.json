@@ -14,7 +14,7 @@
           "id": "brand",
           "type": "block",
           "content": {
-            "mod": "workspace-chrome"
+            "mod": "workspace-chrome-custom"
           },
           "size": {
             "px": 46
@@ -53,7 +53,7 @@
           "id": "sidebar-footer",
           "type": "block",
           "content": {
-            "mod": "workspace-chrome",
+            "mod": "workspace-chrome-custom",
             "props": {
               "footer": true
             }
@@ -96,28 +96,29 @@
               "content": {
                 "tab": "active",
                 "pane": {
-                  "header": {
-                    "content": {
-                      "mod": "pane"
-                    },
-                    "reveal": "always",
-                    "height": 30,
-                    "position": "top"
-                  },
-                  "background": "background",
+                  "background": "chrome",
                   "border": {
                     "width": 1,
-                    "color": "border"
+                    "color": "chrome"
                   },
                   "focus": {
                     "width": 1,
-                    "color": "accent"
+                    "color": "chrome"
                   },
-                  "radius": 10,
-                  "gap": 8,
-                  "lone": true
+                  "gap": 4,
+                  "lone": false,
+                  "corners": {
+                    "radii": [
+                      6,
+                      6,
+                      6,
+                      6
+                    ],
+                    "outside": "chrome"
+                  }
                 }
-              }
+              },
+              "background": "chrome"
             },
             {
               "id": "panel",
@@ -153,8 +154,8 @@
               "hidden": true
             }
           ],
-          "padding": 8,
-          "gap": 8
+          "padding": 4,
+          "gap": 0
         },
         {
           "id": "status",
@@ -170,13 +171,13 @@
       "resizable": false
     }
   ],
-  "background": "canvas",
+  "background": "chrome",
   "terminal_padding": [
-    14,
-    12
+    4,
+    4
   ],
   "divider": {
-    "width": 1,
+    "width": 0,
     "color": "border"
   },
   "titlebar": "none",
