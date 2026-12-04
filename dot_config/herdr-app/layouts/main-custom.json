@@ -109,10 +109,10 @@
                   "lone": false,
                   "corners": {
                     "radii": [
-                      6,
-                      6,
-                      6,
-                      6
+                      10,
+                      10,
+                      10,
+                      10
                     ],
                     "outside": "chrome"
                   }
