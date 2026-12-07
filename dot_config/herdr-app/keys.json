@@ -59,8 +59,7 @@
     "ctrl-9": "space.select:9",
     "cmd-shift-j": "mod.open:jira",
     "shift-escape": "mod.open:claude-reader",
-    "cmd-g": "mod.open:lazygit-launch",
-    "cmd-shift-v": "mod.open:md-reader"
+    "cmd-g": "mod.open:lazygit-launch"
   },
   "terminal": {
     "cmd-f": "terminal.search",
