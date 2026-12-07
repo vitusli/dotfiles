@@ -1,4 +1,4 @@
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window } from "herdr";
 
@@ -370,10 +370,12 @@ export default class Changes extends View {
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const idle = Boolean(this.root && !this.busy && !this.loading), enabled = idle && Boolean(this.message.trim());
     const note = typeof this.note === "string" ? { ok: false, text: this.note } : this.note;
-    const button = (id, label, on, primary, act) => div().id(id).h(32).px(14).flex().flex_none().items_center().rounded(8)
-      .when(primary, (e) => e.bg(on ? t.solid : t.raised).text_color(on ? t.solid_foreground : t.dim))
-      .when(!primary, (e) => e.border_1().border_color(t.border).text_color(on ? t.foreground : t.dim).when(on, (e) => e.hover((s) => s.bg(t.hover))))
+    const button = (id, label, on, act) => div().id(id).h(32).px(14).flex().flex_none().items_center().rounded(8).bg(on ? t.solid : t.raised).text_color(on ? t.solid_foreground : t.dim)
       .text_size(12).when(on, (e) => e.cursor_pointer().on_click((_e, cx) => act(cx))).child(this.busy === label ? `${label}…` : label);
+    // A square icon button; the icon turns into a spinner while its job runs.
+    const iconButton = (id, label, icon, tip, on, act) => div().id(id).tooltip(tip).size(32).flex().flex_none().items_center().justify_center().rounded(8).border_1().border_color(t.border)
+      .text_color(on ? t.foreground : t.dim).when(on, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => act(cx)))
+      .child(this.busy === label ? svg("mods/changes-custom/icons/spinner.svg").size(14).spin(900) : svg(`mods/changes-custom/icons/${icon}.svg`).size(15));
     return v_flex().id("changes").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
@@ -405,8 +407,8 @@ export default class Changes extends View {
       .when(Boolean(note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(note.ok ? t.dim : t.ansi1).child(note.text)))
       .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(button("commit", "Commit", enabled, true, (cx) => this.commit(cx)))
-        .child(button("ai-commit", "AI", idle && this.files.length > 0, false, (cx) => this.aiCommit(cx)))
-        .child(button("push", "Push", idle, false, (cx) => this.push(cx))));
+        .child(button("commit", "Commit", enabled, (cx) => this.commit(cx)))
+        .child(iconButton("ai-commit", "AI", "sparkles", "Commit everything with a message Claude writes", idle && this.files.length > 0, (cx) => this.aiCommit(cx)))
+        .child(iconButton("push", "Push", "arrow-up", "Push", idle, (cx) => this.push(cx))));
   }
 }
