@@ -1,13 +1,11 @@
 // Shows the Markdown file open in Neovim in a readable, proportional font, and reloads it
-// whenever the file is saved. cmd-shift-v shows and hides it; cmd-enter switches between full
-// window and a pane beside the terminal, and the next cmd-shift-v opens it the same way again.
-// Up/down scrolls, Esc closes.
-import { View, div } from "gpui-kit";
+// whenever the file is saved. cmd-shift-v shows it in a pane beside the terminal and hides it again;
+// the header's button zooms the pane to the whole tab and back. Up/down scrolls, Esc closes.
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, ScrollHandle } from "gpui-base";
 import { theme, focused, panes, spaces, exec, run, readTextFile, appHome, props, closeOverlay } from "herdr";
 
 const MOD = "md-reader";
-const FOCUS_DELAY_MS = 100;
 const POLL_MS = 1000;
 const WAIT_MS = 250;
 const WAIT_TRIES = 24;
@@ -15,8 +13,7 @@ const DOCK_WEIGHT = 0.8;
 // A comfortable line length for reading, centered in the full-window dialog.
 const TEXT_WIDTH = 760;
 
-// Remembered across openings: "side" when docked last, and the last file shown per machine.
-const MODE_KEY = "mode";
+// The last file shown per machine, for when no Neovim has a Markdown file open.
 const fileKey = (machine) => `file:${machine ?? "local"}`;
 const stored = (key) => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
 const store = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
@@ -68,23 +65,9 @@ export default class MdReader extends View {
     const space = spaces().find((s) => s.tabs?.some((t) => t.id === host?.tab)) ?? spaces().find((s) => s.id === focused()?.space);
     this.cwd = host?.cwd ?? "";
     this.machine = space?.machine ?? null;
-    if (props()?.overlay && this.reroute(host, cx)) return;
-    if (props()?.overlay) cx.timer.after(FOCUS_DELAY_MS, () => this.handle.focus());
+    // cmd-shift-v opens the overlay only to dock: the reader lives in a pane beside the terminal.
+    if (props()?.overlay) { cx.spawn((cx) => this.dock(cx)); return; }
     cx.spawn((cx) => this.watch(cx));
-  }
-
-  // An overlay opened by cmd-shift-v while docked hides the docked pane; with "side" remembered
-  // it docks right away. Returns true when the overlay is done.
-  reroute(host, cx) {
-    const docked = panes().find((one) => one.tab === host?.tab && one.mod === MOD);
-    if (docked) {
-      run("pane.close", { pane: docked.pane });
-      closeOverlay(props().overlay);
-      return true;
-    }
-    if (stored(MODE_KEY) !== "side") return false;
-    cx.spawn((cx) => this.toggle(cx));
-    return true;
   }
 
   // Polls the file's mtime and rereads it after a save.
@@ -122,7 +105,7 @@ export default class MdReader extends View {
   }
 
   own() {
-    return panes().find((one) => one.mod === MOD && one.focused) ?? null;
+    return panes().find((one) => one.mod === MOD && one.pane === props()?.pane) ?? null;
   }
 
   dismiss() {
@@ -131,16 +114,9 @@ export default class MdReader extends View {
     else if (this.own()) run("pane.close", { pane: this.own().pane });
   }
 
-  // Full window → a pane right of the terminal; a docked pane → full window again.
-  async toggle(cx) {
+  // Opens a pane right of the terminal (or focuses the one there) and closes the overlay.
+  async dock(cx) {
     const overlay = props()?.overlay;
-    store(MODE_KEY, overlay ? "side" : "full");
-    if (!overlay) {
-      const own = this.own();
-      run("mod.open", { name: MOD });
-      if (own) run("pane.close", { pane: own.pane });
-      return;
-    }
     const host = hostPane();
     if (!host) return;
     const existing = panes().find((one) => one.tab === host.tab && one.mod === MOD);
@@ -162,11 +138,6 @@ export default class MdReader extends View {
 
   onKey(e, cx) {
     const { platform, control, alt } = e.modifiers ?? {};
-    if (platform && e.key === "enter") {
-      cx.spawn((cx) => this.toggle(cx));
-      cx.stop_propagation();
-      return;
-    }
     if (platform || control || alt) return;
     const keys = { up: () => this.move(-1), k: () => this.move(-1), down: () => this.move(1), j: () => this.move(1),
       escape: () => this.dismiss(), q: () => this.dismiss() };
@@ -181,9 +152,21 @@ export default class MdReader extends View {
     const name = this.path.split(/[\\/]/).pop() || "Markdown";
     return v_flex().items_center().px(28).pt(22).pb(14).border_b_1().border_color(t.border)
       .child(column().gap(4)
-        .child(h_flex().items_center()
-          .child(div().flex_1().text_size(13).font_semibold().text_color(t.dim).truncate().child(name)))
+        .child(h_flex().items_center().gap(8)
+          .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.dim).truncate().child(name))
+          .child(this.sizeButton(t)))
         .when(Boolean(this.path), (el) => el.child(div().text_size(12).text_color(t.dim).truncate().child(this.path))));
+  }
+
+  // Zooms the docked pane to the whole tab, and back.
+  sizeButton(t) {
+    const own = this.own();
+    const full = Boolean(own?.zoomed);
+    return div().id("md-reader-size").flex_none().p(4).rounded(6).cursor_pointer().text_color(t.dim)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(full ? "Verkleinern" : "Maximieren")
+      .on_click((_e, cx) => { if (own) run("pane.zoom", { pane: own.pane }); cx.notify(); })
+      .child(svg(`mods/${MOD}/icons/${full ? "minimize" : "maximize"}.svg`).size(15).text_color(t.dim));
   }
 
   body(t) {
@@ -194,7 +177,7 @@ export default class MdReader extends View {
 
   footer(t) {
     return v_flex().items_center().px(28).py(10).border_t_1().border_color(t.border).text_size(11).text_color(t.dim)
-      .child(column().child("↑ ↓ scrollen   ⌘↩ Seite / Vollbild   Esc schließen"));
+      .child(column().child("↑ ↓ scrollen   Esc schließen"));
   }
 
   render() {
