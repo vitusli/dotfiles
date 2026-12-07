@@ -1,9 +1,11 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 // Markdown files can be switched between their source and rendered text; their row's eye opens them rendered.
 // An open Markdown file is reread every second, so saves (also by an agent, also remote) show at once.
+// The pencil makes a (local, not truncated) file editable; Cmd/Ctrl+S or the disk saves it, refusing when the file changed meanwhile.
+// "/" (or Cmd/Ctrl+F, when the host leaves it to us) in the rendered view searches it: only the paragraphs containing the text stay visible.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { v_flex, h_flex, Editor, EditorState, TextView, Input, InputState } from "gpui-base";
+import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -112,6 +114,10 @@ async function directory(path, on) {
 export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
+    this.focus = cx.focus_handle();
+    this.query = ""; this.searching = false;
+    this.search = InputState.new({ placeholder: "Suchen…" });
+    this.search.on("change", (_e, cx) => { this.query = this.search.value(); cx.notify(); });
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
@@ -120,7 +126,7 @@ export default class Files extends View {
 
   reloadIfChanged(cx) {
     const path = this.file, context = this.context, root = this.root, on = this.on;
-    if (!isMarkdown(path) || this.text === null || this.reloading || window()?.active === false) return;
+    if (!isMarkdown(path) || this.text === null || this.reloading || this.dirty || this.conflict || window()?.active === false) return;
     this.reloading = true;
     cx.spawn(async cx => {
       try {
@@ -134,9 +140,64 @@ export default class Files extends View {
     });
   }
 
+  openSearch(cx) {
+    this.searching = true;
+    cx.notify();
+    cx.spawn(async cx => { await cx.sleep(30); this.search.focus(); });
+  }
+
+  closeSearch(cx) {
+    this.searching = false; this.query = "";
+    this.search.set_value("");
+    this.focus.focus();
+    cx.notify();
+  }
+
+  canEdit() {
+    return this.code && this.text !== null && !this.on && this.text.length <= 400000;
+  }
+
+  save(cx, overwrite = false) {
+    if (!this.editing || !this.dirty || this.saving) return;
+    const path = this.file, context = this.context, value = this.code.value(), file = under(this.root, path);
+    this.saving = true;
+    cx.spawn(async cx => {
+      try {
+        const expected = overwrite ? await readTextFile(file) : this.text;
+        await writeTextFile(file, value, expected);
+        if (this.file !== path || !this.current(context)) return;
+        this.text = value; this.dirty = this.code.value() !== value; this.conflict = false;
+      } catch { if (this.file === path && this.current(context)) this.conflict = true; }
+      finally { this.saving = false; cx.notify(); }
+    });
+  }
+
+  // Throws the edits away and shows what is on disk now.
+  discard(cx) {
+    const path = this.file, context = this.context, root = this.root;
+    cx.spawn(async cx => {
+      try {
+        const text = await readTextFile(under(root, path));
+        if (text === null || this.file !== path || !this.current(context)) return;
+        this.text = text; this.dirty = false; this.conflict = false;
+        this.code?.release();
+        this.code = this.editorState(text, path);
+      } catch {} finally { cx.notify(); }
+    });
+  }
+
   editorState(text, path) {
+    const state = this.buildEditor(text, path);
+    if (this.editing) state.on("change", (_e, cx) => {
+      const dirty = state.value() !== this.text;
+      if (dirty !== this.dirty) { this.dirty = dirty; cx.notify(); }
+    });
+    return state;
+  }
+
+  buildEditor(text, path) {
     const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
-    return EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
+    return EditorState.new({ language: LANG[ext] ?? ext, readonly: !this.editing,
       value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
       syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
   }
@@ -283,6 +344,7 @@ export default class Files extends View {
 
   show(path, cx) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null; this.text = null;
+    this.editing = false; this.dirty = false; this.conflict = false;
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
@@ -301,11 +363,16 @@ export default class Files extends View {
   // Repeated paragraphs get their occurrence number, not their position, so an insert above keeps the rest.
   markdownBlocks() {
     const seen = new Map();
-    return paragraphs(this.text).map(p => {
+    const needle = this.searching ? this.query.trim().toLowerCase() : "";
+    const blocks = [];
+    for (const p of paragraphs(this.text)) {
       const h = hash(p), n = seen.get(h) ?? 0;
       seen.set(h, n + 1);
-      return TextView.markdown(`files-md-${h}-${n}`, p).selectable(true);
-    });
+      if (needle && !p.toLowerCase().includes(needle)) continue;
+      blocks.push(TextView.markdown(`files-md-${h}-${n}`, p).selectable(true));
+    }
+    this.hits = blocks.length;
+    return blocks;
   }
 
   rows(prefix, depth, out, t) {
@@ -334,7 +401,15 @@ export default class Files extends View {
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
-    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    const rendered = this.preview && isMarkdown(this.file) && this.text !== null;
+    const blocks = rendered ? this.markdownBlocks() : null;
+    return v_flex().id("files").size_full().track_focus(this.focus)
+      .on_key_down((e, cx) => {
+        if (this.editing && (e.keystroke === "cmd-s" || e.keystroke === "ctrl-s")) { cx.stop_propagation(); this.save(cx); return; }
+        if (!rendered) return;
+        if ((e.keystroke === "/" && !this.searching) || e.keystroke === "cmd-f" || e.keystroke === "ctrl-f") { cx.stop_propagation(); this.openSearch(cx); }
+        else if (e.keystroke === "escape" && this.searching) { cx.stop_propagation(); this.closeSearch(cx); }
+      }).min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
@@ -342,16 +417,42 @@ export default class Files extends View {
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        .when(this.canEdit(), el => el.child(div().id("files-edit").flex_none().p(4).rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+          .tooltip(this.editing ? (this.dirty ? "Erst speichern" : "Bearbeiten beenden") : "Bearbeiten")
+          .on_click((_e, cx) => {
+            if (this.editing && this.dirty) return;
+            this.editing = !this.editing; this.preview = false; this.conflict = false;
+            this.code?.release(); this.code = this.editorState(this.text, this.file);
+            cx.notify();
+          })
+          .child(svg("mods/files-custom/pencil.svg").size(13).text_color(this.editing ? t.accent : t.dim))))
+        .when(this.editing && this.dirty, el => el.child(div().id("files-save").flex_none().p(4).rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+          .tooltip("Speichern (Cmd/Strg+S)")
+          .on_click((_e, cx) => this.save(cx))
+          .child(svg("mods/files-custom/save.svg").size(13).text_color(t.accent))))
+        .when(rendered, el => el.child(div().id("files-search").flex_none().p(4).rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+          .tooltip("Suchen (/)")
+          .on_click((_e, cx) => { if (this.searching) this.closeSearch(cx); else this.openSearch(cx); })
+          .child(svg("mods/files-custom/search.svg").size(13).text_color(this.searching ? t.accent : t.dim))))
         .when(isMarkdown(this.file), el => el.child(div().id("files-preview").flex_none().p(4).rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
           .tooltip(this.preview ? "Quelltext" : "Vorschau")
           .on_click((_e, cx) => { this.preview = !this.preview; cx.notify(); })
           .child(svg(`mods/files-custom/${this.preview ? "code" : "eye"}.svg`).size(15).text_color(this.preview ? t.accent : t.dim)))))
+      .when(this.editing && this.conflict, el => el.child(h_flex().flex_none().px(14).py(6).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
+        .child(div().flex_1().min_w(0).text_color(t.blocked).child("Die Datei wurde inzwischen geändert."))
+        .child(div().id("files-conflict-reload").flex_none().px(6).py(2).rounded(5).cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => this.discard(cx)).child("Neu laden"))
+        .child(div().id("files-conflict-overwrite").flex_none().px(6).py(2).rounded(5).cursor_pointer().hover(s => s.bg(t.hover)).text_color(t.ansi1).on_click((_e, cx) => this.save(cx, true)).child("Überschreiben"))))
+      .when(rendered && this.searching, el => el.child(h_flex().flex_none().px(14).py(6).gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).child(Input.new(this.search)))
+        .when(Boolean(this.query.trim()), el => el.child(div().flex_none().text_size(12).text_color(t.dim).child(`${this.hits ?? 0} Absätze`)))
+        .child(div().id("files-search-close").flex_none().p(4).rounded(6).cursor_pointer().hover(s => s.bg(t.hover)).text_color(t.dim)
+          .on_click((_e, cx) => this.closeSearch(cx)).child("✕"))))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
-      .when(Boolean(this.file), el => el.child(this.preview && isMarkdown(this.file) && this.text !== null
-        ? v_flex().id("files-markdown").flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).gap(10).text_size(14).line_height(1.6)
-          .children(this.markdownBlocks())
+      .when(Boolean(this.file), el => el.child(rendered
+        ? v_flex().id("files-markdown").on_mouse_down("left", () => this.focus.focus()).flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).gap(10).text_size(14).line_height(1.6)
+          .children(blocks)
         : this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
