@@ -2,7 +2,7 @@
 // proportional font. Left/right steps through messages, up/down scrolls, Esc closes.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, ScrollHandle } from "gpui-base";
-import { theme, focused, spaces, exec, readTextFile, appHome, props, closeOverlay } from "herdr";
+import { theme, focused, spaces, terminals, exec, readTextFile, appHome, props, closeOverlay } from "herdr";
 
 const FOCUS_DELAY_MS = 100;
 // A comfortable line length for reading, centered in the full-window dialog.
@@ -11,9 +11,10 @@ const TEXT_WIDTH = 760;
 const column = () => v_flex().w_full().max_w(TEXT_WIDTH);
 
 // replies.js runs where the space lives, so a remote space (ws18) reads its own sessions.
-async function readReplies(cwd, machine) {
+// pid picks the session of the claude running in the terminal, not just any in its folder.
+async function readReplies(cwd, pid, machine) {
   const script = await readTextFile(`${appHome()}/mods/claude-reader/replies.js`);
-  const r = await exec("node", ["-e", script, cwd], { on: machine });
+  const r = await exec("node", ["-e", script, cwd, String(pid ?? "")], { on: machine });
   if (r.code) throw new Error(r.stderr?.trim() || `node exited ${r.code}`);
   return JSON.parse(r.stdout);
 }
@@ -53,7 +54,8 @@ export default class ClaudeReader extends View {
     const here = focused();
     if (!here?.cwd) { this.message = "Kein Terminal im Fokus."; return; }
     const machine = spaces().find((s) => s.id === here.space)?.machine ?? null;
-    const list = await readReplies(here.cwd, machine);
+    const pid = terminals().find((t) => t.address === here.terminal)?.foreground?.pid;
+    const list = await readReplies(here.cwd, pid, machine);
     if (!list) { this.message = `Keine Claude-Sitzung für ${here.cwd}.`; return; }
     this.list = list;
     this.index = Math.max(0, this.list.length - 1);

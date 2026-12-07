@@ -39,10 +39,30 @@ const replies = (file) => {
 
 // Claude Code keeps a folder's sessions under ~/.claude/projects/<folder with every
 // non-alphanumeric character replaced by "-">.
-const dir = path.join(os.homedir(), ".claude", "projects", process.argv[process.argv.length - 1].replace(/[^A-Za-z0-9]/g, "-"));
-let newest = null;
-try {
-  newest = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => path.join(dir, f))
-    .reduce((a, b) => (a && fs.statSync(a).mtimeMs >= fs.statSync(b).mtimeMs ? a : b), null);
-} catch {}
-process.stdout.write(JSON.stringify(newest ? replies(newest) : null));
+const claude = path.join(os.homedir(), ".claude");
+const projectDir = (cwd) => path.join(claude, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
+const [cwd, pid] = process.argv.slice(1);
+
+// The session the terminal's claude process is in: Claude Code writes
+// ~/.claude/sessions/<pid>.json with its current sessionId (updated on /clear and resume).
+const ownSession = () => {
+  if (!pid) return null;
+  let session;
+  try { session = JSON.parse(fs.readFileSync(path.join(claude, "sessions", `${pid}.json`), "utf8")); } catch { return null; }
+  const name = `${session.sessionId}.jsonl`;
+  const dirs = [projectDir(session.cwd || cwd)];
+  try { dirs.push(...fs.readdirSync(path.join(claude, "projects")).map((d) => path.join(claude, "projects", d))); } catch {}
+  return dirs.map((d) => path.join(d, name)).find((f) => fs.existsSync(f)) || null;
+};
+
+// Without a matching process, the folder's most recently written session.
+const newestInFolder = () => {
+  const dir = projectDir(cwd);
+  try {
+    return fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => path.join(dir, f))
+      .reduce((a, b) => (a && fs.statSync(a).mtimeMs >= fs.statSync(b).mtimeMs ? a : b), null);
+  } catch { return null; }
+};
+
+const file = ownSession() || newestInFolder();
+process.stdout.write(JSON.stringify(file ? replies(file) : null));
