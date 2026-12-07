@@ -61,6 +61,29 @@ const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", 
 const PER_FOLDER = 500, TOTAL = 5000;
 const isMarkdown = (path) => /\.(md|markdown)$/i.test(path ?? "");
 
+// Blank lines split paragraphs, except inside ``` fences.
+function paragraphs(text) {
+  const out = [];
+  let block = [], fenced = false;
+  for (const line of text.split("\n")) {
+    if (line.trimStart().startsWith("```")) fenced = !fenced;
+    if (!fenced && !line.trim()) {
+      if (block.length) out.push(block.join("\n"));
+      block = [];
+    } else block.push(line);
+  }
+  if (block.length) out.push(block.join("\n"));
+  return out;
+}
+
+// Each paragraph is keyed by its content, so a reload rebuilds only what changed and the
+// scroll position stays (a rebuilt view starts empty and would scroll back to the top).
+function hash(text) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = (h * 33 + text.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
 async function directory(path, on) {
   const windowsDirectory = async () => {
     // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
@@ -104,7 +127,6 @@ export default class Files extends View {
         const text = await readTextFile(under(root, path), { on });
         if (text === null || text === this.text || this.file !== path || !this.current(context)) return;
         this.text = text;
-        this.version = (this.version ?? 0) + 1;
         this.code?.release();
         this.code = this.editorState(text, path);
         cx.notify();
@@ -276,6 +298,16 @@ export default class Files extends View {
     });
   }
 
+  // Repeated paragraphs get their occurrence number, not their position, so an insert above keeps the rest.
+  markdownBlocks() {
+    const seen = new Map();
+    return paragraphs(this.text).map(p => {
+      const h = hash(p), n = seen.get(h) ?? 0;
+      seen.set(h, n + 1);
+      return TextView.markdown(`files-md-${h}-${n}`, p).selectable(true);
+    });
+  }
+
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
@@ -318,8 +350,8 @@ export default class Files extends View {
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.preview && isMarkdown(this.file) && this.text !== null
-        ? v_flex().id("files-markdown").flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).text_size(14).line_height(1.6)
-          .child(TextView.markdown(`files-markdown-${this.file}-${this.version ?? 0}`, this.text).selectable(true))
+        ? v_flex().id("files-markdown").flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).gap(10).text_size(14).line_height(1.6)
+          .children(this.markdownBlocks())
         : this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
