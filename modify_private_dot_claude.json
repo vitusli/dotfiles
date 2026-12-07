@@ -9,6 +9,10 @@
 {{- if eq .chezmoi.os "darwin" -}}
 {{-   $_ := set $servers "blender" (dict "type" "stdio" "command" (joinPath .chezmoi.homeDir "dev/mcp-blender/mcp/.venv/bin/blender-mcp") "args" (list) "env" (dict)) -}}
 {{- end -}}
+{{- if eq .chezmoi.os "windows" -}}
+{{-   $_ := set $servers "blender" (dict "type" "stdio" "command" "C:\\Users\\VitusPacholleck\\scoop\\shims\\uv.EXE" "args" (list "--directory" "C:\\Users\\VitusPacholleck\\dev\\mcp-blender\\mcp" "run" "blender-mcp") "env" (dict)) -}}
+{{-   $_ := set $servers "isaac-sim-mcp" (dict "type" "http" "url" "http://localhost:9904/mcp") -}}
+{{- end -}}
 {{- $changed := false -}}
 {{- range $name, $server := $servers -}}
 {{-   if ne (toJson $server) (toJson (dig "mcpServers" $name nil $state)) -}}
