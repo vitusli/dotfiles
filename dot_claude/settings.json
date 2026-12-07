@@ -1,9 +1,32 @@
 {
-  "hooks": {},
+  "env": {
+    "CLAUDE_CODE_SCROLL_SPEED": "1"
+  },
+  "permissions": {
+    "deny": [
+      "mcp__hindsight_wiki__delete_document",
+      "mcp__hindsight_wiki__delete_knowledge_node",
+      "mcp__hindsight_wiki__invalidate_memory",
+      "mcp__hindsight_wiki__cancel_operation"
+    ]
+  },
   "enabledPlugins": {
-    "pyright-lsp@claude-plugins-official": true
+    "nova@nova-agent-kit": true
+  },
+  "extraKnownMarketplaces": {
+    "nova-agent-kit": {
+      "source": {
+        "source": "github",
+        "repo": "wandelbotsgmbh/nova-agent-kit"
+      }
+    }
   },
   "advisorModel": "opus",
+  "modelSettings": {
+    "claude-opus-5": {
+      "effortLevel": "medium"
+    }
+  },
   "theme": "auto",
   "editorMode": "normal"
 }
