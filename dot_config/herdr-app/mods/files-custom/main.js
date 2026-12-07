@@ -1,5 +1,6 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 // Markdown files can be switched between their source and rendered text; their row's eye opens them rendered.
+// An open Markdown file is reread every second, so saves (also by an agent, also remote) show at once.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
@@ -91,6 +92,31 @@ export default class Files extends View {
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(1000, cx => this.reloadIfChanged(cx));
+  }
+
+  reloadIfChanged(cx) {
+    const path = this.file, context = this.context, root = this.root, on = this.on;
+    if (!isMarkdown(path) || this.text === null || this.reloading || window()?.active === false) return;
+    this.reloading = true;
+    cx.spawn(async cx => {
+      try {
+        const text = await readTextFile(under(root, path), { on });
+        if (text === null || text === this.text || this.file !== path || !this.current(context)) return;
+        this.text = text;
+        this.version = (this.version ?? 0) + 1;
+        this.code?.release();
+        this.code = this.editorState(text, path);
+        cx.notify();
+      } catch {} finally { this.reloading = false; }
+    });
+  }
+
+  editorState(text, path) {
+    const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
+    return EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
+      value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
+      syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
   }
 
   refreshIfDue(cx) {
@@ -244,10 +270,7 @@ export default class Files extends View {
         if (text === null) { this.fileError = "This file is no longer available"; return; }
         if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
         this.text = text;
-        const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
-        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
-          value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
-          syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        this.code = this.editorState(text, path);
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
@@ -296,7 +319,7 @@ export default class Files extends View {
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.preview && isMarkdown(this.file) && this.text !== null
         ? v_flex().id("files-markdown").flex_1().min_h(0).overflow_y_scrollbar().px(18).py(14).text_size(14).line_height(1.6)
-          .child(TextView.markdown(`files-markdown-${this.file}`, this.text).selectable(true))
+          .child(TextView.markdown(`files-markdown-${this.file}-${this.version ?? 0}`, this.text).selectable(true))
         : this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
