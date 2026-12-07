@@ -63,6 +63,7 @@ export default class MdReader extends View {
     this.scroll = ScrollHandle.new();
     const host = hostPane();
     const space = spaces().find((s) => s.tabs?.some((t) => t.id === host?.tab)) ?? spaces().find((s) => s.id === focused()?.space);
+    this.tab = host?.tab ?? focused()?.tab;
     this.cwd = host?.cwd ?? "";
     this.machine = space?.machine ?? null;
     // cmd-shift-v opens the overlay only to dock: the reader lives in a pane beside the terminal.
@@ -105,7 +106,9 @@ export default class MdReader extends View {
   }
 
   own() {
-    return panes().find((one) => one.mod === MOD && one.pane === props()?.pane) ?? null;
+    // A docked copy may not get its pane id in props; there is at most one reader per tab.
+    const mine = panes().filter((one) => one.mod === MOD);
+    return mine.find((one) => one.pane === props()?.pane) ?? mine.find((one) => one.tab === this.tab) ?? null;
   }
 
   dismiss() {
