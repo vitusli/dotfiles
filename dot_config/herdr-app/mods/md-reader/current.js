@@ -10,7 +10,9 @@ const { execFileSync } = require("child_process");
 
 const [cwd, known, last] = process.argv.slice(-3);
 
-// Neovim listens on stdpath("run")/nvim.<pid>.0: $XDG_RUNTIME_DIR, else $TMPDIR/nvim.$USER/<random>.
+// Neovim listens on stdpath("run")/nvim.<pid>.0: $XDG_RUNTIME_DIR, else $TMPDIR/nvim.$USER/<random>;
+// on Windows on the named pipe \\.\pipe\nvim.<pid>.0.
+const PIPES = "\\\\.\\pipe\\";
 const roots = [process.env.XDG_RUNTIME_DIR, `/run/user/${os.userInfo().uid}`, path.join(os.tmpdir(), `nvim.${os.userInfo().username}`)];
 const sockets = (dir, depth) => {
   let names = [];
@@ -25,17 +27,22 @@ const sockets = (dir, depth) => {
 const nvim = ["/opt/homebrew/bin/nvim", "/home/linuxbrew/.linuxbrew/bin/nvim", "/usr/local/bin/nvim", "/usr/bin/nvim",
   path.join(os.homedir(), ".local/bin/nvim")].find((p) => fs.existsSync(p)) || "nvim";
 
+// --headless, or Windows' nvim answers with its TUI instead of the result.
 const ask = (socket) => {
   try {
-    const out = execFileSync(nvim, ["--server", socket, "--remote-expr", 'json_encode([expand("%:p"), getcwd()])'],
+    const out = execFileSync(nvim, ["--headless", "--server", socket, "--remote-expr", 'json_encode([expand("%:p"), getcwd()])'],
       { timeout: 1000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     const [file, dir] = JSON.parse(out);
     return /\.(md|markdown)$/i.test(file) ? { file, dir } : null;
   } catch { return null; }
 };
 
-const found = [...new Set(roots.filter(Boolean).flatMap((r) => sockets(r, 2)))].map(ask).filter(Boolean);
-const pick = found.find((f) => f.dir === cwd) || found.find((f) => f.file.startsWith(cwd + "/")) || found[0]
+const candidates = process.platform === "win32" ? sockets(PIPES, 0) : roots.filter(Boolean).flatMap((r) => sockets(r, 2));
+const found = [...new Set(candidates)].map(ask).filter(Boolean);
+// Compares C:\x, c:/x and /c/x alike.
+const norm = (p) => (p || "").replace(/\\/g, "/").replace(/^\/([a-z])\//i, "$1:/").replace(/\/$/, "").toLowerCase();
+const here = norm(cwd);
+const pick = found.find((f) => norm(f.dir) === here) || found.find((f) => norm(f.file).startsWith(here + "/")) || found[0]
   || (last && fs.existsSync(last) ? { file: last } : null);
 let result = null;
 if (pick) {

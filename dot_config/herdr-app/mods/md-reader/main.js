@@ -178,7 +178,7 @@ export default class MdReader extends View {
   }
 
   header(t) {
-    const name = this.path.split("/").pop() || "Markdown";
+    const name = this.path.split(/[\\/]/).pop() || "Markdown";
     return v_flex().items_center().px(28).pt(22).pb(14).border_b_1().border_color(t.border)
       .child(column().gap(4)
         .child(h_flex().items_center()
