@@ -407,8 +407,10 @@ export default class Changes extends View {
       .when(Boolean(note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(note.ok ? t.dim : t.ansi1).child(note.text)))
       .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(button("commit", "Commit", enabled, (cx) => this.commit(cx)))
-        .child(iconButton("ai-commit", "AI", "sparkles", "Commit everything with a message Claude writes", idle && this.files.length > 0, (cx) => this.aiCommit(cx)))
+        // Without a typed message the AI button writes one and commits; once there is text it becomes the Commit button.
+        .child(this.message.trim() || this.busy === "Commit"
+          ? button("commit", "Commit", enabled, (cx) => this.commit(cx))
+          : iconButton("ai-commit", "AI", "sparkles", "Commit everything with a message Claude writes", idle && this.files.length > 0, (cx) => this.aiCommit(cx)))
         .child(iconButton("push", "Push", "arrow-up", "Push", idle, (cx) => this.push(cx))));
   }
 }
