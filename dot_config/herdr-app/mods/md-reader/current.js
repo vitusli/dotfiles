@@ -1,5 +1,6 @@
 // Prints the Markdown file open in a running Neovim as JSON: {"path", "mtime", "text"},
-// or null. "text" is left out when the file's mtime equals the one passed in.
+// or null. "text" is left out when the file's mtime equals the one passed in. Without a Markdown
+// file in any Neovim it falls back to the last file shown, when that still exists.
 // Runs under node on whichever machine the space lives on (the mod sends it with `node -e`).
 // Asks every Neovim through its default server socket, preferring one working in the given folder.
 const fs = require("fs");
@@ -7,7 +8,7 @@ const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
 
-const [cwd, known] = process.argv.slice(-2);
+const [cwd, known, last] = process.argv.slice(-3);
 
 // Neovim listens on stdpath("run")/nvim.<pid>.0: $XDG_RUNTIME_DIR, else $TMPDIR/nvim.$USER/<random>.
 const roots = [process.env.XDG_RUNTIME_DIR, `/run/user/${os.userInfo().uid}`, path.join(os.tmpdir(), `nvim.${os.userInfo().username}`)];
@@ -34,7 +35,8 @@ const ask = (socket) => {
 };
 
 const found = [...new Set(roots.filter(Boolean).flatMap((r) => sockets(r, 2)))].map(ask).filter(Boolean);
-const pick = found.find((f) => f.dir === cwd) || found.find((f) => f.file.startsWith(cwd + "/")) || found[0];
+const pick = found.find((f) => f.dir === cwd) || found.find((f) => f.file.startsWith(cwd + "/")) || found[0]
+  || (last && fs.existsSync(last) ? { file: last } : null);
 let result = null;
 if (pick) {
   const mtime = String(fs.statSync(pick.file).mtimeMs);

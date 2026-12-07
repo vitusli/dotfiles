@@ -1,5 +1,6 @@
 // Shows the Markdown file open in Neovim in a readable, proportional font, and reloads it
-// whenever the file is saved. Opens full window; cmd-enter docks it beside the terminal and back.
+// whenever the file is saved. cmd-shift-v shows and hides it; cmd-enter switches between full
+// window and a pane beside the terminal, and the next cmd-shift-v opens it the same way again.
 // Up/down scrolls, Esc closes.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView, ScrollHandle } from "gpui-base";
@@ -14,6 +15,12 @@ const DOCK_WEIGHT = 0.8;
 // A comfortable line length for reading, centered in the full-window dialog.
 const TEXT_WIDTH = 760;
 
+// Remembered across openings: "side" when docked last, and the last file shown per machine.
+const MODE_KEY = "mode";
+const fileKey = (machine) => `file:${machine ?? "local"}`;
+const stored = (key) => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } };
+const store = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+
 const column = () => v_flex().w_full().max_w(TEXT_WIDTH);
 
 // The terminal the reader belongs to: the focused one, or, from the docked pane, one in its tab.
@@ -24,9 +31,9 @@ function hostPane() {
 }
 
 // current.js runs where the space lives, so a remote space (ws18) asks its own Neovim.
-async function readCurrent(cwd, machine, known) {
+async function readCurrent(cwd, machine, known, last) {
   const script = await readTextFile(`${appHome()}/mods/${MOD}/current.js`);
-  const r = await exec("node", ["-e", script, cwd, known], { on: machine });
+  const r = await exec("node", ["-e", script, cwd, known, last], { on: machine });
   if (r.code) throw new Error(r.stderr?.trim() || `node exited ${r.code}`);
   return JSON.parse(r.stdout);
 }
@@ -61,8 +68,23 @@ export default class MdReader extends View {
     const space = spaces().find((s) => s.tabs?.some((t) => t.id === host?.tab)) ?? spaces().find((s) => s.id === focused()?.space);
     this.cwd = host?.cwd ?? "";
     this.machine = space?.machine ?? null;
+    if (props()?.overlay && this.reroute(host, cx)) return;
     if (props()?.overlay) cx.timer.after(FOCUS_DELAY_MS, () => this.handle.focus());
     cx.spawn((cx) => this.watch(cx));
+  }
+
+  // An overlay opened by cmd-shift-v while docked hides the docked pane; with "side" remembered
+  // it docks right away. Returns true when the overlay is done.
+  reroute(host, cx) {
+    const docked = panes().find((one) => one.tab === host?.tab && one.mod === MOD);
+    if (docked) {
+      run("pane.close", { pane: docked.pane });
+      closeOverlay(props().overlay);
+      return true;
+    }
+    if (stored(MODE_KEY) !== "side") return false;
+    cx.spawn((cx) => this.toggle(cx));
+    return true;
   }
 
   // Polls the file's mtime and rereads it after a save.
@@ -76,13 +98,14 @@ export default class MdReader extends View {
 
   async load() {
     if (!this.cwd) { this.message = "Kein Terminal im Fokus."; return; }
-    const current = await readCurrent(this.cwd, this.machine, this.path ? this.mtime : "");
+    const current = await readCurrent(this.cwd, this.machine, this.path ? this.mtime : "", this.path || stored(fileKey(this.machine)));
     if (!current) {
-      if (!this.path) this.message = "Keine Markdown-Datei in Neovim geöffnet.";
+      if (!this.path) this.message = "Keine Markdown-Datei in Neovim geöffnet und keine zuletzt gezeigte.";
       return;
     }
     if (current.path !== this.path) { this.line = 0; this.scroll.scroll_to_item(0); }
     this.path = current.path;
+    store(fileKey(this.machine), this.path);
     this.mtime = current.mtime;
     if (current.text != null) {
       this.parts = splitParagraphs(current.text);
@@ -111,6 +134,7 @@ export default class MdReader extends View {
   // Full window → a pane right of the terminal; a docked pane → full window again.
   async toggle(cx) {
     const overlay = props()?.overlay;
+    store(MODE_KEY, overlay ? "side" : "full");
     if (!overlay) {
       const own = this.own();
       run("mod.open", { name: MOD });
