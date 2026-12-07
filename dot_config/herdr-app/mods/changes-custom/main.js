@@ -2,6 +2,8 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window } from "herdr";
 
+const AI_PROMPT = "Write a git commit message for the uncommitted changes in this repository (inspect them with git status and git diff HEAD; include untracked files). Match the style of the recent commits in git log --oneline -10. Reply with only the commit message, no quotes, no code fences, no explanation.";
+
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
 
@@ -301,19 +303,53 @@ export default class Changes extends View {
     cx.notify();
   }
 
+  ready() { return Boolean(this.root && !this.busy && !this.loading && this.context?.key === key()); }
+
   commit(cx) {
-    if (!this.message.trim() || !this.root || this.busy || this.loading || this.context?.key !== key()) return;
-    const root = this.root, on = this.on, context = this.context, message = this.message.trim();
-    this.busy = true; this.note = null;
+    if (!this.message.trim() || !this.ready()) return;
+    this.run("Commit", cx, () => this.message.trim());
+  }
+
+  // Claude reads the changes itself (git is all it may run) and writes the message; then it commits like the button.
+  aiCommit(cx) {
+    if (!this.files.length || !this.ready()) return;
+    this.run("AI", cx, async (root, on) => {
+      const r = await exec("claude", ["-p", AI_PROMPT, "--model", "haiku", "--allowedTools", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"], { cwd: root, on, timeout: 120000 });
+      const message = r.stdout.trim().replace(/^```\w*\n?|\n?```$/g, "").trim();
+      if (r.code !== 0 || !message) throw new Error((r.stderr || r.stdout).trim() || "Claude wrote no message");
+      return message;
+    });
+  }
+
+  // getMessage runs first (it may take a while), then everything is staged and committed.
+  run(label, cx, getMessage) {
+    const root = this.root, on = this.on, context = this.context;
+    this.busy = label; this.note = null;
     cx.spawn(async (cx) => {
       try {
+        const message = await getMessage(root, on);
         for (const args of [["add", "-A"], ["commit", "-m", message]]) {
           const r = await exec("git", args, { cwd: root, on });
           if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
         }
-        if (this.current(context)) { this.message = ""; this.input.set_value(""); }
-      } catch (e) { if (this.current(context)) this.note = `Commit failed: ${e}`; }
+        if (this.current(context)) { this.message = ""; this.input.set_value(""); this.note = { ok: true, text: `Committed: ${message.split("\n")[0]}` }; }
+      } catch (e) { if (this.current(context)) this.note = `${label} failed: ${e?.message ?? e}`; }
       finally { this.busy = false; this.refresh(cx, true); cx.notify(); }
+    });
+    cx.notify();
+  }
+
+  push(cx) {
+    if (!this.ready()) return;
+    const root = this.root, on = this.on, context = this.context;
+    this.busy = "Push"; this.note = null;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("git", ["push"], { cwd: root, on, timeout: 120000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+        if (this.current(context)) this.note = { ok: true, text: (r.stderr || r.stdout).trim().split("\n").pop() || "Pushed" };
+      } catch (e) { if (this.current(context)) this.note = `Push failed: ${e?.message ?? e}`; }
+      finally { this.busy = false; cx.notify(); }
     });
     cx.notify();
   }
@@ -332,7 +368,12 @@ export default class Changes extends View {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
-    const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
+    const idle = Boolean(this.root && !this.busy && !this.loading), enabled = idle && Boolean(this.message.trim());
+    const note = typeof this.note === "string" ? { ok: false, text: this.note } : this.note;
+    const button = (id, label, on, primary, act) => div().id(id).h(32).px(14).flex().flex_none().items_center().rounded(8)
+      .when(primary, (e) => e.bg(on ? t.solid : t.raised).text_color(on ? t.solid_foreground : t.dim))
+      .when(!primary, (e) => e.border_1().border_color(t.border).text_color(on ? t.foreground : t.dim).when(on, (e) => e.hover((s) => s.bg(t.hover))))
+      .text_size(12).when(on, (e) => e.cursor_pointer().on_click((_e, cx) => act(cx))).child(this.busy === label ? `${label}…` : label);
     return v_flex().id("changes").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13).track_focus(this.handle)
       .on_key_down((e, cx) => {
         if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
@@ -361,9 +402,11 @@ export default class Changes extends View {
             (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes"))))
-      .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
+      .when(Boolean(note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(note.ok ? t.dim : t.ansi1).child(note.text)))
       .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
-        .child(div().id("commit").h(32).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));
+        .child(button("commit", "Commit", enabled, true, (cx) => this.commit(cx)))
+        .child(button("ai-commit", "AI", idle && this.files.length > 0, false, (cx) => this.aiCommit(cx)))
+        .child(button("push", "Push", idle, false, (cx) => this.push(cx))));
   }
 }
