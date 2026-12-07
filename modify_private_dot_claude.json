@@ -1,0 +1,24 @@
+{{- /* chezmoi:modify-template */ -}}
+{{- /* Enters the user-scope MCP servers into ~/.claude.json and leaves the rest of
+       Claude Code's state there alone. Servers added by hand (claude mcp add) stay. */ -}}
+{{- $state := dict -}}
+{{- if .chezmoi.stdin -}}
+{{-   $state = fromJson .chezmoi.stdin -}}
+{{- end -}}
+{{- $servers := dict -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{-   $_ := set $servers "blender" (dict "type" "stdio" "command" (joinPath .chezmoi.homeDir "dev/mcp-blender/mcp/.venv/bin/blender-mcp") "args" (list) "env" (dict)) -}}
+{{- end -}}
+{{- $changed := false -}}
+{{- range $name, $server := $servers -}}
+{{-   if ne (toJson $server) (toJson (dig "mcpServers" $name nil $state)) -}}
+{{-     $state = setValueAtPath (list "mcpServers" $name) $server $state -}}
+{{-     $changed = true -}}
+{{-   end -}}
+{{- end -}}
+{{- /* Unchanged: hand the file back as it is, so Claude's key order and layout stay. */ -}}
+{{- if $changed -}}
+{{ toPrettyJson $state }}
+{{- else -}}
+{{ .chezmoi.stdin }}
+{{- end -}}
