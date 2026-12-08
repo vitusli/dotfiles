@@ -5,6 +5,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { execFileSync } = require("child_process");
 
 const textOf = (content) => {
   if (typeof content === "string") return content;
@@ -41,14 +42,38 @@ const replies = (file) => {
 // non-alphanumeric character replaced by "-">.
 const claude = path.join(os.homedir(), ".claude");
 const projectDir = (cwd) => path.join(claude, "projects", cwd.replace(/[^A-Za-z0-9]/g, "-"));
-const [cwd, pid] = process.argv.slice(1);
+const [cwd, pid, shellPid] = process.argv.slice(1);
 
-// The session the terminal's claude process is in: Claude Code writes
-// ~/.claude/sessions/<pid>.json with its current sessionId (updated on /clear and resume).
+// Claude Code writes ~/.claude/sessions/<pid>.json with its current sessionId
+// (updated on /clear and resume).
+const sessionOf = (p) => {
+  try { return JSON.parse(fs.readFileSync(path.join(claude, "sessions", `${p}.json`), "utf8")); } catch { return null; }
+};
+
+// pid -> parent pid for every process on this machine.
+const parents = () => {
+  const out = process.platform === "win32"
+    ? execFileSync("powershell.exe", ["-NoProfile", "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }"], { encoding: "utf8" })
+    : execFileSync("ps", ["-axo", "pid=,ppid="], { encoding: "utf8" });
+  return new Map(out.trim().split(/\r?\n/).map((l) => l.trim().split(/\s+/)));
+};
+
+// The claude running under the terminal's shell. Needed where herdr reports no foreground
+// pid (Windows) and the terminal's cwd can be stale, e.g. another project's folder.
+const sessionUnderShell = () => {
+  if (!shellPid) return null;
+  let names, parent;
+  try { names = fs.readdirSync(path.join(claude, "sessions")).filter((f) => /^\d+\.json$/.test(f)); parent = parents(); } catch { return null; }
+  const under = (p) => { for (const seen = new Set(); p && !seen.has(p); p = parent.get(p)) { if (p === shellPid) return true; seen.add(p); } return false; };
+  return names.map((f) => f.slice(0, -5)).filter(under).map(sessionOf).filter(Boolean)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0] ?? null;
+};
+
+// The session the terminal's claude process is in.
 const ownSession = () => {
-  if (!pid) return null;
-  let session;
-  try { session = JSON.parse(fs.readFileSync(path.join(claude, "sessions", `${pid}.json`), "utf8")); } catch { return null; }
+  const session = (pid && sessionOf(pid)) || sessionUnderShell();
+  if (!session) return null;
   const name = `${session.sessionId}.jsonl`;
   const dirs = [projectDir(session.cwd || cwd)];
   try { dirs.push(...fs.readdirSync(path.join(claude, "projects")).map((d) => path.join(claude, "projects", d))); } catch {}
