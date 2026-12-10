@@ -1,6 +1,7 @@
 # https://nikitabobko.github.io/AeroSpace/guide
 
 config-version = 2
+experimental-native-tabs = true
 
 # You can use it to add commands that run after AeroSpace startup.
 after-startup-command = [
