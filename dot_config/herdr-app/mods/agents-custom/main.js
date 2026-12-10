@@ -56,6 +56,35 @@ function chatName(a) {
   const telling = live && live !== (a.terminal ?? a.address) && live !== a.program?.name && live.toLowerCase() !== a.program?.key && !live.includes("@") && !/^[~/]/.test(live);
   return telling ? live : null;
 }
+// Names the tabs a Claude chat runs in after the chat (Herdr draws the tab number itself), and gives
+// them Herdr's automatic name back once the chat is gone. A tab takes the chat's name the first time
+// it shows one, whatever it was called before. Renamed by hand after that, it is left alone until it
+// closes: it is ours only while it still carries the name set here.
+function syncTabNames(claudes, tabs) {
+  const auto = { ...(shared("tabs.auto") ?? {}) };
+  const next = {};
+  for (const a of claudes) {
+    const chat = chatName(a);
+    if (chat && !(a.tab in next)) next[a.tab] = chat;
+  }
+  let changed = false;
+  for (const tab of tabs.values()) {
+    const mine = auto[tab.id];
+    if (mine != null && mine !== tab.name) continue;
+    const want = next[tab.id] ?? null;
+    if (want && tab.name !== want) {
+      auto[tab.id] = want;
+      changed = true;
+      run("tab.rename", { id: tab.id, name: want });
+    } else if (!want && mine != null) {
+      delete auto[tab.id];
+      changed = true;
+      run("tab.rename", { id: tab.id, name: "" });
+    }
+  }
+  for (const id of Object.keys(auto)) if (!tabs.has(id)) { delete auto[id]; changed = true; }
+  if (changed) setShared("tabs.auto", auto);
+}
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
 // blocked. It's never done: it reports to its parent, and the parent's done is the news.
@@ -231,6 +260,7 @@ export default class Agents extends View {
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
+    const claudes = list.filter((a) => a.program?.key === "claude");
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
     this.migratePins(all);
@@ -293,6 +323,7 @@ export default class Agents extends View {
     // Read the pane snapshot once: every host read copies the whole list into JS.
     const leads = leadPanes(panes());
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+    syncTabNames(claudes, tabs);
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
