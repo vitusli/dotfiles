@@ -268,13 +268,15 @@ export default class Tabs extends View {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
       const program = lead?.program;
       const name = label(c, lead, allPanes.filter(p => p.tab === c.id));
-      const programSheet = c.active && sheetColor;
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
-      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
+      // The active tab grows out of the sheet; the others are pills centered on it, so a hover
+      // shows a pill instead of a half-tab hanging off the sheet.
+      const tab = h_flex().id(`tab-${c.id}`).h(c.active ? TAB_HEIGHT : 28).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).items_center().flex_none().text_size(12.5)
+        .when(c.active, el => el.rounded_t(9)).when(!c.active, el => el.rounded(7))
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
-        .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
+        .when(!c.active, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
         .text_color(ink)
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
@@ -293,7 +295,7 @@ export default class Tabs extends View {
         .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
-      return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
+      return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).flex_none().when(c.active, el => el.items_start()).when(!c.active, el => el.items_center())
         .when(c.active && !compact, el => el.px(9))
         // A rename or status dot on this or an earlier tab can push the active one out.
         .on_size_change((size, cx) => {
