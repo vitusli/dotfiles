@@ -60,10 +60,6 @@ ctrl-alt-cmd-l = ['focus right --fail-if-fullscreen']
 #ctrl-alt-cmd-l = ['exec-and-forget aerospace focus right --boundaries-action fail || aerospace workspace --no-stdin next']
 
 ctrl-alt-cmd-d = ['workspace-back-and-forth']
-#ctrl-alt-cmd-d = ['focus-monitor --wrap-around next']
-
-#ctrl-alt-cmd-i = ['exec-and-forget aerospace list-workspaces --monitor focused --empty no | aerospace workspace prev']
-#ctrl-alt-cmd-o = ['exec-and-forget aerospace list-workspaces --monitor focused --empty no | aerospace workspace next']
 
 ctrl-alt-cmd-1 = 'move-node-to-workspace 1 --focus-follows-window'
 ctrl-alt-cmd-2 = 'move-node-to-workspace 2 --focus-follows-window'
@@ -86,13 +82,16 @@ f = ['layout floating tiling', 'mode main'] # Toggle between floating and tiling
 
 backspace = ['close-all-windows-but-current', 'mode main']
 
-# Try basic move first, then workspace switch
-ctrl-alt-cmd-h = ['exec-and-forget aerospace move left --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace --no-stdin prev --focus-follows-window']
-ctrl-alt-cmd-j = ['exec-and-forget aerospace move down --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace 2 --focus-follows-window']
-ctrl-alt-cmd-k = ['exec-and-forget aerospace move up --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace 1 --focus-follows-window']
-ctrl-alt-cmd-l = ['exec-and-forget aerospace move right --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace --no-stdin next --focus-follows-window']
+h = ['join-with left', 'layout accordion', 'mode main']
+j = ['join-with down', 'layout accordion', 'mode main']
+k = ['join-with up', 'layout accordion', 'mode main']
+l = ['join-with right', 'layout accordion', 'mode main']
 
-#return to main mode
+shift-h = ['exec-and-forget aerospace move left --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace --no-stdin prev --focus-follows-window']
+shift-j = ['exec-and-forget aerospace move down --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace 2 --focus-follows-window']
+shift-k = ['exec-and-forget aerospace move up --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace 1 --focus-follows-window']
+shift-l = ['exec-and-forget aerospace move right --boundaries all-monitors-outer-frame --boundaries-action fail || aerospace move-node-to-workspace --no-stdin next --focus-follows-window']
+
 esc = ['mode main']
 
 # Window detection rules
